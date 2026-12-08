@@ -64,21 +64,34 @@ jobs:
             exit 1
           fi
 
-          SCAN_EXIT=0
-          govulncheck ./... > govulncheck.out 2>&1 || SCAN_EXIT=$?
-          cat govulncheck.out
+          # The image is built by the Dockerfile's Go, not go.mod's, so the source
+          # scan never sees the standard library that ships. Scan that binary too.
+          # shortcut: amd64 only, add the other published platforms if an
+          # arch-specific advisory ever matters.
+          docker build -t dockwatch:scan .
+          container=$(docker create dockwatch:scan)
+          docker cp "$container:/usr/local/bin/dockwatch" dockwatch.bin
+
+          : > govulncheck.out
+          for target in "./..." "-mode=binary dockwatch.bin"; do
+            rc=0
+            govulncheck $target > scan.out 2>&1 || rc=$?
+            tee -a govulncheck.out < scan.out
+            # Exit 3 means findings, and then this scan has to name them itself: the
+            # other scan's allowlisted IDs must not cover for a broken one.
+            if [[ "$rc" -ne 0 ]] && ! { [[ "$rc" -eq 3 ]] && grep -qE 'GO-[0-9]{4}-[0-9]+' scan.out; }; then
+              echo "::error::govulncheck $target failed with exit $rc"
+              exit "$rc"
+            fi
+          done
 
           # Scraping IDs is safe at the default scan level: govulncheck only prints
           # "=== Symbol Results ===" there, so an advisory in a module we require but
           # never call has no ID in this output to scrape. Adding -show verbose or
           # -scan module would print Package/Module sections too, and then this would
-          # need to stop at the first such header.
+          # need to stop at each scan's first such header.
           FOUND_IDS=$(grep -oE 'GO-[0-9]{4}-[0-9]+' govulncheck.out | tr -d '\r' | sort -u || true)
           if [[ -z "$FOUND_IDS" ]]; then
-            if [[ "$SCAN_EXIT" -ne 0 ]]; then
-              echo "::error::govulncheck failed without producing vulnerability IDs"
-              exit "$SCAN_EXIT"
-            fi
             echo "No vulnerabilities found by govulncheck"
             exit 0
           fi
