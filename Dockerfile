@@ -1,7 +1,7 @@
 #
 # Builder
 #
-FROM golang:1.27.3-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 
 ARG VERSION=dev
 
@@ -18,7 +18,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 #
 # Runtime
 #
-FROM alpine:3.24
+FROM alpine:3.25
 
 RUN apk add --no-cache ca-certificates tzdata
 
